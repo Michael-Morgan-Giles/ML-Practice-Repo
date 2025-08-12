@@ -164,20 +164,24 @@ cate_df[cate_df['treatment'] == 1].describe()
 cate_df[cate_df['treatment'] == 0].describe()
 
 # extract treated units for visualisation
-vis_df = pd.melt(cate_df[cate_df['treatment'] == 1][['actual cate', 
-                                                     'S-learner cate', 
-                                                     'T-learner cate',
-                                                     'X-learner cate', 
-                                                     'R-learner (Param) cate', 
-                                                     'R-learner (Non-Param) cate'
-                                                     ]], 
+vis_df = pd.melt(cate_df[['actual cate',
+                          'S-learner cate',
+                          'T-learner cate',
+                          'X-learner cate',
+                          'R-learner (Param) cate',
+                          'R-learner (Non-Param) cate'
+                                                     ]],
                                                      var_name="Estimator", value_name="cate")
 
 # plot cate distributions
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-sns.kdeplot(vis_df, x = 'cate', hue = "Estimator", fill=True, common_norm=False).axvline(np.mean(cate_df['actual cate']))
+sns.kdeplot(vis_df, 
+            x = 'cate', 
+            hue = "Estimator", 
+            fill=True, 
+            common_norm=False).axvline(np.mean(cate_df['actual cate']))
 plt.show()
 
 ## scoring function
@@ -217,6 +221,51 @@ scores
 
 # how do we know which one is better? 
 ## model uplit
+from causalml.metrics import plot_gain, plot_lift, get_cumgain, auuc_score, plot_qini
+
+## AUUC 
+auuc_score(cate_df, 
+           outcome_col= "y_factual",
+           treatment_col="treatment",
+           #treatment_effect_col="actual cate",
+           normalize= True, 
+           random_seed = 42)
+
+## Qini
+plot_qini(cate_df, 
+           outcome_col= "y_factual",
+           treatment_col="treatment",
+           #treatment_effect_col="actual cate",
+           normalize= False, 
+           random_seed = 42)
+plt.show()
+
+## table of cumulative gain
+get_cumgain(cate_df, 
+          outcome_col= "y_factual", 
+          treatment_col="treatment", 
+          #treatment_effect_col="actual cate",
+          normalize= False, 
+          random_seed = 42)
+
+## cumulative gain chart
+plot_gain(cate_df, 
+          outcome_col= "y_factual", 
+          treatment_col="treatment", 
+          #treatment_effect_col="actual cate",
+          normalize= False, 
+          random_seed = 42)
+plt.show()
+
+## lift chart
+plot_lift(cate_df, 
+          outcome_col= "y_factual", 
+          treatment_col="treatment", 
+          treatment_effect_col="actual cate", 
+          random_seed = 42)
+plt.show()
+
+## user funcs
 def elast(df, y, t):
     return np.sum((df[t] - df[t].mean())*(df[y] - df[y].mean())) / np.sum((df[t] - df[t].mean())**2)
 
@@ -241,4 +290,3 @@ plt.ylabel("Cumulative Gain (treatment effect captured)")
 plt.title("Cumulative Gain for each meta-learner compared to a baseline model")
 plt.legend()
 plt.show()
-
