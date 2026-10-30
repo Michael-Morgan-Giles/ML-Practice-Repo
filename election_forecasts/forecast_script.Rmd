@@ -1,0 +1,352 @@
+---
+title: "2028 Auspol Election Forecast"
+output: 
+  html_document:
+    #toc: true
+    #toc_float: true
+    code_folding: hide
+date: "`r format(Sys.time(), '%d %B %Y')`"
+
+---
+
+<style>
+/* Table of Contents Styles */
+#TOC {
+  color: #333333;
+  font-family: 'Arial', sans-serif; 
+  font-size: 16px; 
+  border-color: #333333;
+}
+
+/* Header Styles */
+#header {
+  color: #B22222; 
+  background-color: #F9F9F9; 
+  opacity: 0.9; 
+  font-family: 'Arial', sans-serif;
+  font-size: 24px;
+  padding: 15px; 
+}
+
+/* Body Styles */
+body {
+  color: #000000; 
+  font-family: 'Arial', sans-serif;
+  background-color: #FFFFFF; 
+  line-height: 1.6; 
+}
+
+/*  Text Styles */
+pre {
+  color: #4D4D4D; 
+  background-color: #F0F8FF; 
+  border: 1px solid #B0C4DE; 
+  padding: 10px; 
+}
+
+/* Header Styles */
+h1, h2, h3 {
+  color: #003366;
+  font-family: 'Arial', sans-serif;
+}
+
+/* Link Styles */
+a {
+  color: #003366; 
+  text-decoration: none; 
+}
+
+a:hover {
+  text-decoration: underline; 
+}
+</style>
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(fig.align = 'center', echo = TRUE)
+```
+
+```{r data, include = FALSE}
+# Clear memory
+rm(list=ls())
+options(scipen = 999)
+
+# Load Packages
+library(tidyverse)
+library(ggplot2)
+library(data.table)
+library(dplyr)
+
+# forecasting packages
+library(zoo)
+library(forecast)
+library(xts)
+library(vars)
+
+
+# set paths and parameters for later use
+data_path <- "/home/michael/Projects/ML-Practice-Repo/ML-Practice-Repo/election_forecasts/"
+
+```
+
+```{r cashflow data and transformations, include=FALSE}
+# read in data
+df <- setDT(fread(paste0(data_path, "polling_data.csv"))) %>% 
+  filter(Pollster != "Election") %>% 
+  mutate(Date = lubridate::mdy(`End Date`)) 
+
+df[, fortnight_start := floor_date(Date, 'year') + 14 * (week(Date) %/% 2)]
+
+setorder(df, fortnight_start)
+
+```
+
+The plot below fits a Generalised Additive Model (GAM) to the polling data for first preference votes for each major party.
+
+```{r account balance trend, echo=FALSE, message=FALSE, warning=FALSE}
+
+# running acc balance trend with GAM fitted for trend
+melt(df[,.(Date, ALP, LNC, GRN, PHON)],
+     id.vars = "Date")%>% 
+  ggplot(aes(x = Date, y = value, group = variable, color = variable))+
+  geom_point() +
+  theme_classic()+
+  geom_smooth(method = "gam", se = FALSE)+
+  labs(title = "First Preference Polling by major party", 
+       subtitle = "GAM Fitted Trend",
+       y = "First Stated Preference (Polling)",
+       x = "Date")+
+    theme(legend.position = "top",
+        legend.title = element_blank())+
+  scale_colour_manual(values = c("#FF0000", "#00B0F0", "#92D050","#FF9933"))+
+  geom_hline(yintercept = 50, color = "black", linetype = "dashed")
+
+```
+
+
+```{r forecast length}
+
+election_date <- floor_date(as.Date("2028-05-20"), 'year') + 14 * (week(as.Date("2028-05-20")) %/% 2)
+
+current_date <- df[,max(fortnight_start)]
+
+forecast_length <- round(as.numeric(difftime(election_date, current_date, units = "days")) / 14, 0)
+
+```
+
+Below I fit both an $\text{ARIMA}(p,d,q)$ and and exponential smoothing model to each party.
+
+```{r all together test}
+
+fcast_list <- list()
+
+for (x in c("ALP", "LNC", "GRN", "PHON")) {
+  # groip data
+  df_group <- df[, .(x = mean(get(x))), by = .(fortnight_start)]
+  ts <- xts(df_group[, x], order.by = df_group[, fortnight_start])
+  start_date <- df_group[, min(fortnight_start)]
+  last_date <- df_group[, max(fortnight_start)]
+  
+  # collect obvs
+  df_obs <- data.table(
+    date  = df_group[, fortnight_start],
+    point = df_group[, x],
+    party = x,
+    model = "ARIMA",
+    lo95  = NA,
+    hi95  = NA,
+    type = "observed")
+  
+  # arima
+  df_arima <- as.data.table(forecast(
+    auto.arima(ts, stationary = TRUE, 
+               seasonal = TRUE, 
+               lambda = "auto"),
+    h = forecast_length,
+    bootstrap = TRUE,  
+    npaths = 10000
+  ))  %>%
+    mutate(
+      date = last_date + 14 * seq_len(forecast_length),
+      party = x,
+      model = "ARIMA",
+      type = "forecasts" ) %>%
+   dplyr::select(date, 
+           party, 
+           model,
+           point = `Point Forecast`,
+           # lo80 = `Lo 80`,
+           # hi80 = `Hi 80`,
+           lo95 = `Lo 95`,
+           hi95 = `Hi 95`,
+           type)
+  
+  df_arima <- rbind(df_obs,
+                    df_arima,
+                    fill = TRUE)
+  
+  fcast_list[[length(fcast_list) + 1]] <- df_arima
+  
+  # update model for obvs
+  df_obs[, model := "ETS"]
+  
+  # ets
+  df_ets <- as.data.table(forecast(
+    ets(ts, model = "ZZZ", 
+        damped = TRUE, 
+        opt.crit = "lik",
+        allow.multiplicative.trend = TRUE),
+    h = forecast_length,
+    bootstrap = TRUE,  
+    npaths = 10000
+  ))  %>%
+    mutate(
+      date = last_date + 14 * seq_len(forecast_length),
+      party = x,
+      model = "ETS",
+      type = "forecasts"
+    ) %>%
+    dplyr::select(date, 
+           party, 
+           model,
+           point = `Point Forecast`,
+           # lo80 = `Lo 80`, 
+           # hi80 = `Hi 80`,
+           lo95 = `Lo 95`, 
+           hi95 = `Hi 95`,
+           type)
+  
+    df_ets <- rbind(df_obs,
+                    df_ets)
+  
+  fcast_list[[length(fcast_list) + 1]] <- df_ets
+
+}
+
+all_forecasts <- bind_rows(fcast_list)
+
+```
+
+```{r graphs before var, eval=FALSE, include=FALSE}
+ggplot(all_forecasts, aes(x = date, y = point,
+                           colour = party, fill = party)) +
+  geom_ribbon(aes(ymin = lo95, ymax = hi95, fill = party),
+              alpha = 0.15, linetype = 0) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~model, nrow = 1, ncol = 2)+
+  scale_x_date(labels = scales::date_format("%Y-%m")) +
+  theme_classic() +
+  labs(x = NULL, y = "First Preference Vote (%)")+
+  geom_hline(yintercept = 50, color = "black", linetype = "dashed")+
+  scale_colour_manual(values = c("#FF0000", "#92D050", "#00B0F0","#FF9933"))+
+  scale_fill_manual(values = c("#FF0000", "#92D050", "#00B0F0","#FF9933"))+
+  theme(legend.position = "top")
+
+
+ggplot(all_forecasts, 
+       aes(x = date, y = point, colour = model, fill = model)) +
+  geom_ribbon(aes(ymin = lo95, ymax = hi95, fill = model),
+              alpha = 0.15, linetype = 0) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~party#, scales = "free"
+             )+
+  scale_x_date(labels = scales::date_format("%Y-%m")) +
+  theme_classic() +
+  labs(x = NULL, y = "First Preference Vote (%)")+
+  geom_hline(yintercept = 50, color = "black", linetype = "dashed")+
+  theme(legend.position = "top")
+
+```
+
+Below I fit a $\text{VAR}(p)$ model to each major parties time series.
+
+```{r var, warning=FALSE}
+
+df_group_var <- df[, .(ALP = mean(ALP),
+                       LNC = mean(LNC),
+                       GRN = mean(GRN),
+                       PHON = mean(PHON)), 
+                   by = .(fortnight_start)]
+
+var_data <-  xts(df_group_var[, .(ALP, LNC, GRN, PHON)],
+                order.by = as.Date(df_group_var[, fortnight_start]))
+
+opt_lag <- VARselect(var_data,
+          lag.max = 5, 
+          type = "const")
+
+var_mod <- VAR(var_data,
+               p = opt_lag$selection["SC(n)"], 
+               type = "const")
+
+var_pred <- predict(var_mod, n.ahead = forecast_length)
+
+var_fc_dt <- data.table()
+
+for (n in names(var_pred$fcst)){
+  clean_dt <- rbind(data.table(
+    date  = df_group_var[, fortnight_start],
+    point = df_group_var[, get(n)],
+    party = n,
+    model = "VAR",
+    lo95  = NA,
+    hi95  = NA,
+    type = "observed"),
+    as.data.table(var_pred$fcst[[n]]) %>%
+      mutate(
+        date = last_date + 14 * seq_len(forecast_length),
+        party = n,
+        model = "VAR",
+        type = "forecasts"
+        ) %>%
+      dplyr::select(date,
+                    party,
+                    model,
+                    point = fcst,
+                    lo95 = lower,
+                    hi95 = upper,
+                    type)
+    )
+  
+  var_fc_dt <- rbind(var_fc_dt, clean_dt)
+}
+
+```
+
+Below we see the forecasts and their confidence intervals (95%) for each party and model combination. 
+
+```{r combined forecasts, warning=FALSE}
+
+combined <- rbind(all_forecasts,
+                  var_fc_dt)
+
+
+ggplot(combined, aes(x = date, y = point,
+                           colour = party, fill = party)) +
+  geom_ribbon(aes(ymin = lo95, ymax = hi95, fill = party),
+              alpha = 0.15, linetype = 0) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~model, nrow = 1, ncol = 3)+
+  scale_x_date(labels = scales::date_format("%Y-%m")) +
+  theme_classic() +
+  labs(x = NULL, y = "First Preference Vote (%)")+
+  geom_hline(yintercept = 50, color = "black", linetype = "dashed")+
+  scale_colour_manual(values = c("#FF0000", "#92D050", "#00B0F0","#FF9933"))+
+  scale_fill_manual(values = c("#FF0000", "#92D050", "#00B0F0","#FF9933"))+
+  theme(legend.position = "top")
+
+
+ggplot(combined, 
+       aes(x = date, y = point, colour = model, fill = model)) +
+  geom_ribbon(aes(ymin = lo95, ymax = hi95, fill = model),
+              alpha = 0.15, linetype = 0) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~party#, scales = "free"
+             )+
+  scale_x_date(labels = scales::date_format("%Y-%m")) +
+  theme_classic() +
+  labs(x = NULL, y = "First Preference Vote (%)")+
+  geom_hline(yintercept = 50, color = "black", linetype = "dashed")+
+  theme(legend.position = "top")
+```
+
+

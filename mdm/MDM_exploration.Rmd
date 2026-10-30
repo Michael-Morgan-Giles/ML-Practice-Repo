@@ -4,8 +4,63 @@ title: "MDM Exploration"
 output:
   html_document:
     df_print: paged
+    toc: true
+    toc_float: true
   pdf_document: default
 ---
+
+
+<style>
+/* Table of Contents Styles */
+#TOC {
+  color: #333333; /* Dark gray for visibility */
+  font-family: 'Arial', sans-serif; /* Modern look */
+  font-size: 16px; 
+  border-color: #333333;
+}
+
+/* Header Styles */
+#header {
+  color: #B22222; /* Darker shade of red */
+  background-color: #F9F9F9; /* Slightly off-white for header background */
+  opacity: 0.9; /* Increased opacity for better visibility */
+  font-family: 'Arial', sans-serif;
+  font-size: 24px; /* Increased size for prominence */
+  padding: 15px; /* Added padding for better spacing */
+}
+
+/* Body Styles */
+body {
+  color: #000000; /* Black for normal text */
+  font-family: 'Arial', sans-serif;
+  background-color: #FFFFFF; /* White background for clear readability */
+  line-height: 1.6; /* Improved line spacing */
+}
+
+/* Preformatted Text Styles */
+pre {
+  color: #4D4D4D; 
+  background-color: #F0F8FF; /* Light blue for preformatted text */
+  border: 1px solid #B0C4DE; /* Added border for distinction */
+  padding: 10px; /* Added padding for text positioning */
+}
+
+/* Header Styles (Updated to Darker Blue) */
+h1, h2, h3 {
+  color: #003366; /* Dark blue for headings */
+  font-family: 'Arial', sans-serif;
+}
+
+/* Link Styles */
+a {
+  color: #003366; /* Dark blue for links */
+  text-decoration: none; /* No underline */
+}
+
+a:hover {
+  text-decoration: underline; /* Underline on hover */
+}
+</style>
 
 ```{r set notation to normal, include=FALSE}
 options(scipen = 999)
