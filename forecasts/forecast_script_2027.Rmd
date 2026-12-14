@@ -1,0 +1,1137 @@
+---
+title: "Mid 2027 Forecasts"
+output: 
+  html_document:
+    #toc: true
+    #toc_float: true
+    code_folding: hide
+date: "`r format(Sys.time(), '%d %B %Y')`"
+
+---
+
+<style>
+/* Table of Contents Styles */
+#TOC {
+  color: #333333;
+  font-family: 'Arial', sans-serif; 
+  font-size: 16px; 
+  border-color: #333333;
+}
+
+/* Header Styles */
+#header {
+  color: #B22222; 
+  background-color: #F9F9F9; 
+  opacity: 0.9; 
+  font-family: 'Arial', sans-serif;
+  font-size: 24px;
+  padding: 15px; 
+}
+
+/* Body Styles */
+body {
+  color: #000000; 
+  font-family: 'Arial', sans-serif;
+  background-color: #FFFFFF; 
+  line-height: 1.6; 
+}
+
+/*  Text Styles */
+pre {
+  color: #4D4D4D; 
+  background-color: #F0F8FF; 
+  border: 1px solid #B0C4DE; 
+  padding: 10px; 
+}
+
+/* Header Styles */
+h1, h2, h3 {
+  color: #003366;
+  font-family: 'Arial', sans-serif;
+}
+
+/* Link Styles */
+a {
+  color: #003366; 
+  text-decoration: none; 
+}
+
+a:hover {
+  text-decoration: underline; 
+}
+</style>
+
+# Forecast Questions *(and answers)*
+
+**1. Will inflation (CPI) be within the target 2-3% range on 30 of june 2027?**
+
+*No*. The mean of my models forecasts are more dovish than what I would actually expect inflation to be, however it remains well above the 2-3% target range.
+
+**2. Will the RBA cut the cash rate at least once between 1 jan and 30 jun 2027?**
+
+*No*. The mean of the models has the cash rate up to the current cash rate level. I don't think there supply pressures will be eased enough to let the RBA relax pressure on the demand side. Especially since they cut rates probably to early last time, they will want to signal to the market they will do anything to keep inflation down. Plus, the RBA rate tracker on the [ASX](https://www.asx.com.au/markets/trade-our-derivatives-market/futures-market/rba-rate-tracker) is indicator just above a rate cut by mid 2027 at time of writing. 
+
+**3. will the AUD strengthen or weaken against the USD between 1 jan and 30 jun 2027?**
+
+*Weaken*. ...
+
+
+**4. What will the unemployment rate be by 30 jun 2027? (1 d.p)**
+
+*5.4* (TBC). 
+
+
+[MYEFO (pg. 42)](https://budget.gov.au/content/myefo/download/myefo-2026-27.pdf) has the unemployment rate at 5.25% by mid next year. The [RBA's November forecasts](https://www.rba.gov.au/publications/smp/2026/nov/outlook.html#3-5-detailed-forecast-information) have unemployment at 4.9% by mid 2027. Considering this is where unemployment is already at, I would put more weight on ... 
+
+**7. Will the value of bitcoin increase or decrease between 1 jan and 30 jun 2027?**
+
+Decrease. The mean scenario has bitcoin dropping from ~$\$50k$ in the november month, to ~ $\$42k$ by the month of June 2027. The confidence intervals are really large, but given the potential issues with encryption I would put a higher weight the negative tails of this distribution. 
+
+**9. How man Academy Awards (Oscars) will the most-awarded fill at the 2027 ceremony win?**
+
+*(Bonus point if you can predict the film as well)*
+
+Answer: "The Odyssey" *(7 oscars)*
+
+
+# Data Sources
+
+The following datasources are utilised in this analysis:
+
+- [CPI - The Conversation](https://theconversation.com/rba-holds-steady-as-it-faces-a-tricky-balancing-act-between-jobs-and-inflation-298250)
+- [Cash Rate - The Conversation](https://theconversation.com/rba-holds-steady-as-it-faces-a-tricky-balancing-act-between-jobs-and-inflation-298250)
+- [Unemployment - ABS](https://www.abs.gov.au/statistics/labour/employment-and-unemployment/labour-force-australia/latest-release)
+- [AUD/USD - FRED](https://fred.stlouisfed.org/series/DEXUSAL#)
+- [Bitcoin - FRED](https://fred.stlouisfed.org/series/CBBTCUSD#)
+- [Academy Awards Data - Basic Datasets](https://github.com/prasertcbs/basic-dataset/blob/master/oscars1927_2015.csv)
+- [Gloden Globes Data - Basic Datasets](https://github.com/prasertcbs/basic-dataset/blob/master/golden_globe_awards.csv)
+
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(fig.align = 'center', echo = TRUE, fig.width = 10, fig.height = 8,  dpi = 300)
+```
+
+```{r data, include = FALSE}
+# Clear memory
+rm(list=ls())
+options(scipen = 999)
+
+# Load Packages
+library(tidyverse)
+library(ggplot2)
+library(data.table)
+library(dplyr)
+library(lubridate)
+
+# forecasting packages
+library(zoo)
+library(forecast)
+library(xts)
+library(vars)
+
+
+# set paths and parameters for later use
+data_path <- "/home/michael/Projects/ML-Practice-Repo/ML-Practice-Repo/forecasts/"
+
+```
+
+# Macroeconomic Forecasts
+
+In this section I will seek to answer questions one through four i.e. mainly those relating to key macroeconomic time series. 
+
+I group every variable into a quarterly time series to match the consumer price index series.
+
+Each of these series will be modeled via a set of different methods. Namely:
+- $\text{ARIMA}(p,d,q)$ model
+- exponential smoothing model 
+- Autoregressive neural network
+- exponential smoothing model *(Box-Cox and ARMA adjusted)*
+- Bagged exponential smoothing model 
+- Bagged $\text{ARIMA}(p,d,q)$ model
+
+Finally, I fit a $\text{VAR}(p)$ model to each series.
+
+Each of these methods will then produce a forecast and confidence interval to the jun quarter of 2027. I will average these results to get a "central scenario" for each variable. 
+
+These will help inform the answers to the questions outlined above i.e. "expert" judgment is used to adjust the final answers. 
+
+```{r transformations}
+
+cpi <- setDT(fread(paste0(data_path, "cpi_data.csv"))) %>% 
+  mutate(Date = lubridate::my(Quarter)) %>% 
+  mutate(format_date = floor_date(Date, "month"),
+         cpi = `All groups CPI (%)`) 
+
+cpi <- rbind(cpi,
+      data.table(Quarter = "2026-12-01",
+                 `All groups CPI (%)` = NULL, 
+                 `Trimmed mean (%)` = NULL,
+                 Date = as.Date("2026-12-01"),
+                 format_date = as.Date("2026-12-01"),
+                 cpi = 4.9),
+      fill= TRUE) 
+
+cash_rate <- setDT(fread(paste0(data_path, "cash_rate.csv"))) %>% 
+  mutate(Date = lubridate::dmy(`Effective Date`)) %>% 
+  setorder(Date)  %>% 
+  mutate(format_date = floor_date(Date, "month"),
+         cash_rate = `Cash rate target %`) 
+
+unemp <- setDT(fread(paste0(data_path, "unemployment_rate.csv"))) %>% 
+  mutate(Date = lubridate::dmy(Quarter))  %>% 
+  mutate(format_date = floor_date(Date, "month"))
+
+exchange_usd_aud <- setDT(fread(paste0(data_path, "usd_to_aud_2014_now.csv"))) %>% 
+  mutate(Date = lubridate::ymd(observation_date))  %>% 
+  mutate(format_date = floor_date(Date, "month"),
+         aud_usd = DEXUSAL)
+
+exchange_usd_aud[Date == as.Date("2026-12-01"), aud_usd := 0.65]
+
+full_dt <- merge(cpi[month(Date) %in% c(3,6,9,12),
+                     .(format_date, cpi)], 
+                 cash_rate[,.(format_date, cash_rate)],
+                 all.x = TRUE,
+                 by = "format_date") %>% 
+  mutate(cash_rate = na.locf(cash_rate))
+
+full_dt <- merge(full_dt, 
+                 unemp[,.(format_date, seasonal_adj_ur)],
+                 all.x = TRUE,
+                 by = "format_date")
+
+full_dt <- setDT(merge(full_dt, 
+                 exchange_usd_aud[,.(format_date, aud_usd)],
+                 all.x = TRUE,
+                 by = "format_date"))
+
+full_dt[format_date == as.Date("2026-12-01"), cash_rate := 4.85]
+
+```
+
+The plot below fits a Generalised Additive Model (GAM) to the data for each major variable.
+
+```{r account balance trend, echo=FALSE, message=FALSE, warning=FALSE}
+
+# running acc balance trend with GAM fitted for trend
+melt(full_dt[,.(Date = format_date, cpi, cash_rate, seasonal_adj_ur, aud_usd)],
+     id.vars = "Date")%>% 
+  ggplot(aes(x = Date, y = value, group = variable, color = variable))+
+  geom_point() +
+  facet_wrap(~variable, scales = "free")+
+  theme_classic()+
+  geom_smooth(method = "gam", se = FALSE)+
+  labs(title = "Key Macroeconomic Data", 
+       subtitle = "GAM Fitted Trend",
+       y = "Variable Value (%)",
+       x = "Date")+
+    theme(legend.position = "top",
+        legend.title = element_blank())
+
+```
+
+
+```{r forecast length}
+
+first_quarter <- as.Date("2026-12-01")
+last_quarter <- as.Date("2027-06-01")
+
+
+forecast_length <- 4 * (as.yearqtr(last_quarter) - as.yearqtr(first_quarter)) + 1
+
+```
+
+Below I fit each univariate method to each variable.
+
+```{r macro economic univariate forecast models}
+
+
+fcast_list <- list()
+
+# start_date <- full_dt[, min(format_date)]
+# last_date <- full_dt[, max(format_date)]
+
+for (x in c("cpi", "cash_rate", "seasonal_adj_ur", "aud_usd")) {
+  # groip data
+  # df_group <- full_dt[, .(x = mean(get(x))), by = .(format_date)]
+  ts <- xts(full_dt[!is.na(get(x)), get(x)], order.by = full_dt[!is.na(get(x)), format_date])
+  attr(ts, "frequency") <- 4
+  
+  # collect obvs
+  df_obs <- data.table(
+    date  = full_dt[, format_date],
+    point = full_dt[, get(x)],
+    variable = x,
+    model = "ARIMA",
+    lo95  = NA,
+    hi95  = NA,
+    type = "observed")
+  
+  # arima
+  df_arima <- as.data.table(forecast(
+    auto.arima(ts, stationary = TRUE, 
+               seasonal = TRUE, 
+               # lambda = "auto"
+               lambda = NULL),
+    h = forecast_length,
+    bootstrap = TRUE,  
+    npaths = 10000
+  ))  %>%
+    mutate(
+      date = seq(first_quarter + 1, last_quarter + 1, by = "quarter") - 1,
+      variable = x,
+      model = "ARIMA",
+      type = "forecasts" ) %>%
+   dplyr::select(date, 
+           variable, 
+           model,
+           point = `Point Forecast`,
+           # lo80 = `Lo 80`,
+           # hi80 = `Hi 80`,
+           lo95 = `Lo 95`,
+           hi95 = `Hi 95`,
+           type)
+  
+  df_arima <- rbind(df_obs,
+                    df_arima,
+                    fill = TRUE)
+  
+  fcast_list[[length(fcast_list) + 1]] <- df_arima
+  
+  # update model for obvs
+  df_obs[, model := "ETS"]
+  
+  # ets
+  df_ets <- as.data.table(forecast(
+    ets(ts, model = "ZZZ", 
+        damped = TRUE, 
+        opt.crit = "lik",
+        allow.multiplicative.trend = TRUE),
+    h = forecast_length,
+    bootstrap = TRUE,  
+    npaths = 10000
+  ))  %>%
+    mutate(
+      date = seq(first_quarter + 1, last_quarter + 1, by = "quarter") - 1,
+      variable = x,
+      model = "ETS",
+      type = "forecasts"
+    ) %>%
+    dplyr::select(date, 
+           variable, 
+           model,
+           point = `Point Forecast`,
+           lo95 = `Lo 95`, 
+           hi95 = `Hi 95`,
+           type)
+  
+  df_ets <- rbind(df_obs,
+                    df_ets)
+  
+  fcast_list[[length(fcast_list) + 1]] <- df_ets
+  
+  # NNAR
+  # update model for obvs
+  df_obs[, model := "NNAR"]
+  
+  # narr
+  set.seed(42)
+  df_nnar <- as.data.table(forecast(nnetar(ts, 
+                                           P = 2,
+                                           repeats = 100#, 
+                                           #num.cores = 4, 
+                                           #parallel = TRUE
+                                           ), 
+                                    h = forecast_length, 
+                                    PI = TRUE))  %>%
+    mutate(
+      date = seq(first_quarter + 1, last_quarter + 1, by = "quarter") - 1,
+      variable = x,
+      model = "NNAR",
+      type = "forecasts"
+    ) %>%
+    dplyr::select(date, 
+           variable, 
+           model,
+           point = `Point Forecast`,
+           lo95 = `Lo 95`, 
+           hi95 = `Hi 95`,
+           type)
+  
+  df_nnar <- rbind(df_obs, df_nnar)
+  
+  fcast_list[[length(fcast_list) + 1]] <- df_nnar
+  
+  ## Bats 
+  df_obs[, model := "BATS"]
+  df_bats <- as.data.table(forecast(
+    bats(ts, use.box.cox = TRUE, 
+         use.trend = TRUE, 
+         use.damped.trend = TRUE,
+         seasonal.periods = TRUE, 
+         use.arma.errors = TRUE),
+    h = forecast_length,
+    bootstrap = TRUE,  
+    npaths = 10000
+))  %>%
+    mutate(
+        date = seq(first_quarter + 1, last_quarter + 1, by = "quarter") - 1,
+        variable = x,
+        model = "BATS",
+        type = "forecasts" ) %>%
+    dplyr::select(date, 
+                  variable, 
+                  model,
+                  point = `Point Forecast`,
+                  lo95 = `Lo 95`,
+                  hi95 = `Hi 95`,
+                  type)
+  
+  df_bats <- rbind(df_obs, df_bats)
+  
+  fcast_list[[length(fcast_list) + 1]] <- df_bats
+  
+  ## Bagged models
+  set.seed(42)
+  df_obs[, model := "BAGGED - ETS"]
+  df_bag <- as.data.table(forecast(
+    baggedModel(as.vector(ts), 
+                fn = ets
+                ),
+    h = forecast_length,
+    bootstrap = TRUE,
+    npaths = 1000
+    ))  %>%
+    mutate(
+        date = seq(first_quarter + 1, last_quarter + 1, by = "quarter") - 1,
+        variable = x,
+        model = "BAGGED - ETS",
+        type = "forecasts" ) %>%
+    dplyr::select(date, 
+                  variable, 
+                  model,
+                  point = `Point Forecast`,
+                  lo95 = `Lo 100`,
+                  hi95 = `Hi 100`,
+                  type)
+  
+  df_bag <- rbind(df_obs, df_bag)
+  
+  fcast_list[[length(fcast_list) + 1]] <- df_bag
+  
+  df_obs[, model := "BAGGED - ARIMA"]
+  df_bag <- as.data.table(forecast(
+    baggedModel(as.vector(ts),
+                fn = auto.arima
+                ),
+    h = forecast_length,
+    bootstrap = TRUE,
+    npaths = 1000
+    ))  %>%
+    mutate(
+        date = seq(first_quarter + 1, last_quarter + 1, by = "quarter") - 1,
+        variable = x,
+        model = "BAGGED - ARIMA",
+        type = "forecasts" ) %>%
+    dplyr::select(date, 
+                  variable, 
+                  model,
+                  point = `Point Forecast`,
+                  lo95 = `Lo 100`,
+                  hi95 = `Hi 100`,
+                  type)
+  
+  df_bag <- rbind(df_obs, df_bag)
+  
+  fcast_list[[length(fcast_list) + 1]] <- df_bag
+
+}
+
+all_forecasts <- bind_rows(fcast_list)
+
+```
+
+Below I fit the $\text{VAR}(p)$ model to each variables time series.
+
+```{r var, warning=FALSE}
+
+df_group_var <-full_dt[!is.na(seasonal_adj_ur)]
+
+last_date <- df_group_var[, max(format_date)]
+
+var_data <-  xts(df_group_var[, .(cpi, cash_rate, seasonal_adj_ur, aud_usd)],
+                order.by = as.Date(df_group_var[, format_date]))
+
+opt_lag <- VARselect(var_data,
+          lag.max = 5, 
+          type = "const")
+
+print(paste0("Using a grid search the optimal lag identified via BIC is P = ", opt_lag$selection["SC(n)"]))
+
+var_mod <- VAR(var_data,
+               p = opt_lag$selection["SC(n)"], 
+               type = "const")
+
+var_pred <- predict(var_mod, n.ahead = forecast_length)
+
+var_fc_dt <- data.table()
+
+for (n in names(var_pred$fcst)){
+  clean_dt <- rbind(data.table(
+    date  = df_group_var[, format_date],
+    point = df_group_var[, get(n)],
+    variable = n,
+    model = "VAR",
+    lo95  = NA,
+    hi95  = NA,
+    type = "observed"),
+    as.data.table(var_pred$fcst[[n]]) %>%
+      mutate(
+        date =  seq(first_quarter + 1, last_quarter + 1, by = "quarter") - 1,
+        variable = n,
+        model = "VAR",
+        type = "forecasts"
+        ) %>%
+      dplyr::select(date,
+                    variable,
+                    model,
+                    point = fcst,
+                    lo95 = lower,
+                    hi95 = upper,
+                    type)
+    )
+  
+  var_fc_dt <- rbind(var_fc_dt, clean_dt)
+}
+
+```
+
+Below we see the forecasts and their confidence intervals (95%) for each variable and model combination *(note that AUD/USD is removed from the top plot due to axis issues)*. 
+
+```{r combined forecasts, warning=FALSE}
+
+combined <- rbind(all_forecasts,var_fc_dt)
+
+ggplot(combined[variable != "aud_usd"], aes(x = date, y = point,
+                           colour = variable, fill = variable)) +
+  geom_ribbon(aes(ymin = lo95, ymax = hi95, fill = variable),
+              alpha = 0.15, linetype = 0) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~model, nrow = 4, ncol = 3, scales = "free")+
+  scale_x_date(labels = scales::date_format("%Y-%m")) +
+  theme_classic() +
+  labs(x = NULL, y = "Variable Value (%)")+
+  theme(legend.position = "top")
+
+
+ggplot(combined, 
+       aes(x = date, y = point, color = model)) +
+  geom_ribbon(aes(ymin = lo95, ymax = hi95, fill = model),
+              alpha = 0.15, linetype = 0) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~variable, scales = "free"
+             )+
+  scale_x_date(labels = scales::date_format("%Y-%m")) +
+  theme_classic() +
+  labs(x = NULL, y = "Variable Value (%)")+
+  theme(legend.position = "top")
+```
+
+Below is a table and chart summarising the mean of all models point estimates (plus confidence intervals).  
+
+```{r mean point estimates forecast table, message=FALSE, warning=FALSE}
+
+knitr::kable(dcast(melt(combined[type == "forecasts",
+                    .(
+                point = round(mean(point),2),
+                lo95 = round(mean(lo95),2),
+                hi95 = round(mean(hi95),2)
+                ), 
+         by = .(date, variable)],
+     id.vars = c("date", "variable"), 
+     variable.name = "confidence"),
+     formula = variable + confidence ~ date)
+)
+
+
+combined[date >= as.Date("2025-01-01"),
+         .(point = round(mean(point),2),
+           lo95 = round(mean(lo95),2),
+           hi95 = round(mean(hi95),2)),
+         by = .(date, variable)] %>% 
+  ggplot(aes(x = date, y = point))+
+  geom_ribbon(aes(ymin = lo95,
+                  ymax = hi95), alpha = 0.3, colour = "cornflowerblue", fill = "cornflowerblue")+
+  geom_line(aes(y = point), color = "blue")+
+  facet_wrap(~variable, scales = "free")+
+  theme_classic()+
+  labs(title = "Forecast Mean of each method", 
+       y = "Variable Value", 
+       x = "Date")
+
+```
+
+
+```{r detailed forecast tables, message=FALSE, warning=TRUE, include = FALSE}
+dcast(melt(combined[type == "forecasts",
+                    .(date,
+                      variable = ifelse(variable == "cash_rate", "Cash Rate",
+                                        ifelse(variable == "cpi", "Consumer Price Index",
+                                               ifelse(variable == "seasonal_adj_ur", "Unemployment Rate", 
+                                                      "Error"))),
+                      model,
+                      point = round(point,2))], 
+           id.vars = c("date", "variable", "model")),
+      formula = variable + model + variable.1 ~ date) %>% 
+    rename(estimate = variable.1) %>%
+    setorder(., variable, model) %>% 
+    knitr::kable()
+
+dcast(melt(combined[type == "forecasts",
+              .(date,
+                variable = ifelse(variable == "cash_rate", "Cash Rate",
+                                  ifelse(variable == "cpi", "Consumer Price Index",
+                                         ifelse(variable == "seasonal_adj_ur", "Unemployment Rate", 
+                                                "Error"))),
+                model,
+                point = round(point,2),
+                lo95 = round(lo95,2),
+                hi95 = round(hi95,2))], 
+           id.vars = c("date", "variable", "model")),
+      formula = variable + model + variable.1 ~ date) %>% 
+  rename(estimate = variable.1) %>%
+  setorder(., variable, model) %>% 
+  knitr::kable()
+
+```
+
+# Bitcoin Forecast
+
+In this section I will produce forecasts for bitcoin price in USD. I repeat the above analysis, however do not fit the $VAR(p)$ model due to this being a univariate times series. I transform the bitcoin time series into a monthly time series, aggregating the price by the mean. This is to smooth out some of the large within month variations in price. 
+
+```{r bitcoin data}
+bitcoin <- setDT(fread(paste0(data_path, "bitcoin.csv"))) %>% 
+  mutate(Date = lubridate::ymd(observation_date)) %>% 
+  mutate(format_date = floor_date(Date, "month"),
+         price = CBBTCUSD) %>% 
+    mutate(price = zoo::na.approx(price, x = Date, na.rm = FALSE))
+  
+```
+
+
+```{r bitcoin forecast, include=FALSE, eval=FALSE}
+
+fcast_bc_list <- list()
+
+start_date <- bitcoin[, min(format_date)]
+last_date <- bitcoin[, max(format_date)]
+
+bc_forecast_length <- length(seq(first_quarter + 1, last_quarter + 1, by = "day") - 1)
+
+for (x in c("price")) {
+  # groip data
+  # df_group <- full_dt[, .(x = mean(get(x))), by = .(format_date)]
+  ts <- xts(bitcoin[!is.na(get(x)), get(x)], order.by = bitcoin[!is.na(get(x)), Date])
+  # attr(ts, "frequency") <- 4
+  
+  # collect obvs
+  df_obs <- data.table(
+    date  = bitcoin[, Date],
+    point = bitcoin[, get(x)],
+    variable = x,
+    model = "ARIMA",
+    lo95  = NA,
+    hi95  = NA,
+    type = "observed")
+  
+  # arima
+  df_arima <- as.data.table(forecast(
+    auto.arima(ts, stationary = FALSE, 
+               seasonal = FALSE, 
+               # lambda = "auto"
+               lambda = NULL),
+    h = bc_forecast_length,
+    bootstrap = TRUE,  
+    npaths = 10000
+  ))  %>%
+    mutate(
+      date = seq(first_quarter + 1, last_quarter + 1, by = "day") - 1,
+      variable = x,
+      model = "ARIMA",
+      type = "forecasts" ) %>%
+   dplyr::select(date, 
+           variable, 
+           model,
+           point = `Point Forecast`,
+           # lo80 = `Lo 80`,
+           # hi80 = `Hi 80`,
+           lo95 = `Lo 95`,
+           hi95 = `Hi 95`,
+           type)
+  
+  df_arima <- rbind(df_obs,
+                    df_arima,
+                    fill = TRUE)
+  
+  fcast_bc_list[[length(fcast_bc_list) + 1]] <- df_arima
+  
+  # update model for obvs
+  df_obs[, model := "ETS"]
+  
+  # ets
+  df_ets <- as.data.table(forecast(
+    ets(ts, model = "ZZZ", 
+        damped = TRUE, 
+        opt.crit = "lik",
+        allow.multiplicative.trend = TRUE),
+    h = bc_forecast_length,
+    bootstrap = TRUE,  
+    npaths = 10000
+  ))  %>%
+    mutate(
+      date = seq(first_quarter + 1, last_quarter + 1, by = "day") - 1,
+      variable = x,
+      model = "ETS",
+      type = "forecasts"
+    ) %>%
+    dplyr::select(date, 
+           variable, 
+           model,
+           point = `Point Forecast`,
+           lo95 = `Lo 95`, 
+           hi95 = `Hi 95`,
+           type)
+  
+  df_ets <- rbind(df_obs,
+                    df_ets)
+  
+  fcast_bc_list[[length(fcast_bc_list) + 1]] <- df_ets
+  
+  # NNAR
+  # update model for obvs
+  df_obs[, model := "NNAR"]
+  
+  # narr
+  set.seed(67)
+  df_nnar <- as.data.table(forecast(nnetar(ts,
+                                           repeats = 100#, 
+                                           # num.cores = 4, 
+                                           # parallel = TRUE
+                                           ), 
+                                    h = bc_forecast_length, 
+                                    PI = TRUE))  %>%
+    mutate(
+      date = seq(first_quarter + 1, last_quarter + 1, by = "day") - 1,
+      variable = x,
+      model = "NNAR",
+      type = "forecasts"
+    ) %>%
+    dplyr::select(date, 
+           variable, 
+           model,
+           point = `Point Forecast`,
+           lo95 = `Lo 95`, 
+           hi95 = `Hi 95`,
+           type)
+  
+  df_nnar <- rbind(df_obs, df_nnar)
+  
+  fcast_bc_list[[length(fcast_bc_list) + 1]] <- df_nnar
+
+}
+
+all_bc_forecasts <- bind_rows(fcast_bc_list)
+
+```
+
+```{r forecasting bitcoin, include=FALSE, eval=FALSE}
+# ggplot(all_bc_forecasts[date > as.Date("2025-01-01")], 
+#        aes(x = date, y = point#, colour = variable, fill = variable
+#                            )) +
+#   geom_ribbon(aes(ymin = lo95, ymax = hi95#, fill = variable
+#                   ),
+#               alpha = 0.15, linetype = 0, fill = "cornflowerblue") +
+#   geom_line(linewidth = 0.8, color = "darkblue") +
+#   facet_wrap(~model, nrow = 3, ncol = 1)+
+#   scale_x_date(labels = scales::date_format("%Y-%m")) +
+#   theme_classic() +
+#   labs(x = NULL, y = "Bitcoin Price (USD)")+
+#   theme(legend.position = "top")
+
+
+ggplot(all_bc_forecasts[date > as.Date("2025-01-01")], 
+       aes(x = date, y = point, colour = model, fill = model)) +
+  geom_ribbon(aes(ymin = lo95, ymax = hi95, fill = model),
+              alpha = 0.15, linetype = 0) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~variable#, scales = "free"
+             )+
+  scale_x_date(labels = scales::date_format("%Y-%m")) +
+  theme_classic() +
+  labs(x = NULL, y = "Bitcoin Price (USD)")+
+  theme(legend.position = "top")
+
+
+```
+
+```{r bitcoin mean forecast, warning=FALSE, message=FALSE}
+
+fcast_bc_mean_list <- list()
+
+# start_date <- bitcoin[, min(format_date)]
+# last_date <- bitcoin[, max(format_date)]
+
+bc_forecast_length <- length(seq(first_quarter + 1, last_quarter + 1, by = "month") - 1)
+
+bitcoin_group <- bitcoin[, .(mean_price = mean(price, na.rm = TRUE)), by = .(format_date)]
+
+for (x in c("mean_price")) {
+  # groip data
+  # df_group <- full_dt[, .(x = mean(get(x))), by = .(format_date)]
+  ts <- xts(bitcoin_group[!is.na(get(x)), get(x)], order.by = bitcoin_group[!is.na(get(x)), format_date])
+  # attr(ts, "frequency") <- 4
+  
+  # collect obvs
+  df_obs <- data.table(
+    date  = bitcoin_group[, format_date],
+    point = bitcoin_group[, get(x)],
+    variable = x,
+    model = "ARIMA",
+    lo95  = NA,
+    hi95  = NA,
+    type = "observed")
+  
+  # arima
+  df_arima <- as.data.table(forecast(
+    auto.arima(ts, stationary = TRUE, 
+               seasonal = TRUE, 
+               # lambda = "auto"
+               lambda = NULL),
+    h = bc_forecast_length,
+    bootstrap = TRUE,  
+    npaths = 10000
+  ))  %>%
+    mutate(
+      date = seq(first_quarter + 1, last_quarter + 1, by = "month") - 1,
+      variable = x,
+      model = "ARIMA",
+      type = "forecasts" ) %>%
+   dplyr::select(date, 
+           variable, 
+           model,
+           point = `Point Forecast`,
+           # lo80 = `Lo 80`,
+           # hi80 = `Hi 80`,
+           lo95 = `Lo 95`,
+           hi95 = `Hi 95`,
+           type)
+  
+  df_arima <- rbind(df_obs,
+                    df_arima,
+                    fill = TRUE)
+  
+  fcast_bc_mean_list[[length(fcast_bc_mean_list) + 1]] <- df_arima
+  
+  # update model for obvs
+  df_obs[, model := "ETS"]
+  
+  # ets
+  df_ets <- as.data.table(forecast(
+    ets(ts, model = "ZZZ", 
+        damped = TRUE, 
+        opt.crit = "lik",
+        allow.multiplicative.trend = TRUE),
+    h = bc_forecast_length,
+    bootstrap = TRUE,  
+    npaths = 10000
+  ))  %>%
+    mutate(
+      date = seq(first_quarter + 1, last_quarter + 1, by = "month") - 1,
+      variable = x,
+      model = "ETS",
+      type = "forecasts"
+    ) %>%
+    dplyr::select(date, 
+           variable, 
+           model,
+           point = `Point Forecast`,
+           lo95 = `Lo 95`, 
+           hi95 = `Hi 95`,
+           type)
+  
+  df_ets <- rbind(df_obs,
+                    df_ets)
+  
+  fcast_bc_mean_list[[length(fcast_bc_mean_list) + 1]] <- df_ets
+  
+  # NNAR
+  # update model for obvs
+  df_obs[, model := "NNAR"]
+  
+  # narr
+  set.seed(67)
+  df_nnar <- as.data.table(forecast(nnetar(ts,
+                                           repeats = 100#, 
+                                           # num.cores = 4, 
+                                           # parallel = TRUE
+                                           ), 
+                                    h = bc_forecast_length, 
+                                    PI = TRUE))  %>%
+    mutate(
+      date = seq(first_quarter + 1, last_quarter + 1, by = "month") - 1,
+      variable = x,
+      model = "NNAR",
+      type = "forecasts"
+    ) %>%
+    dplyr::select(date, 
+           variable, 
+           model,
+           point = `Point Forecast`,
+           lo95 = `Lo 95`, 
+           hi95 = `Hi 95`,
+           type)
+  
+  df_nnar <- rbind(df_obs, df_nnar)
+  
+  fcast_bc_mean_list[[length(fcast_bc_mean_list) + 1]] <- df_nnar
+  
+  ## Bats 
+  df_obs[, model := "BATS"]
+  df_bats <- as.data.table(forecast(
+    bats(ts, use.box.cox = TRUE, use.trend = TRUE, use.damped.trend = TRUE,
+         seasonal.periods = TRUE, use.arma.errors = TRUE),
+    h = bc_forecast_length,
+    bootstrap = TRUE,  
+    npaths = 10000
+))  %>%
+    mutate(
+        date = seq(first_quarter + 1, last_quarter + 1, by = "month") - 1,
+        variable = x,
+        model = "BATS",
+        type = "forecasts" ) %>%
+    dplyr::select(date, 
+                  variable, 
+                  model,
+                  point = `Point Forecast`,
+                  # lo80 = `Lo 80`,
+                  # hi80 = `Hi 80`,
+                  lo95 = `Lo 95`,
+                  hi95 = `Hi 95`,
+                  type)
+  
+  df_bats <- rbind(df_obs, df_bats)
+  
+  fcast_bc_mean_list[[length(fcast_bc_mean_list) + 1]] <- df_bats
+  
+  ## Bagged models
+  set.seed(42)
+  df_obs[, model := "BAGGED - ETS"]
+  df_bag <- as.data.table(forecast(
+    baggedModel(ts, 
+                fn = "ets"#,
+                # fn = "auto.arima"
+                ),
+    h = bc_forecast_length,
+    bootstrap = TRUE,
+    npaths = 1000
+    ))  %>%
+    mutate(
+        date = seq(first_quarter + 1, last_quarter + 1, by = "month") - 1,
+        variable = x,
+        model = "BAGGED - ETS",
+        type = "forecasts" ) %>%
+    dplyr::select(date, 
+                  variable, 
+                  model,
+                  point = `Point Forecast`,
+                  lo95 = `Lo 100`,
+                  hi95 = `Hi 100`,
+                  type)
+  
+  df_bag <- rbind(df_obs, df_bag)
+  
+  fcast_bc_mean_list[[length(fcast_bc_mean_list) + 1]] <- df_bag
+  
+  df_obs[, model := "BAGGED - ARIMA"]
+  df_bag <- as.data.table(forecast(
+    baggedModel(ts, 
+                 fn = "auto.arima"
+                ),
+    h = bc_forecast_length,
+    bootstrap = TRUE,
+    npaths = 1000
+    ))  %>%
+    mutate(
+        date = seq(first_quarter + 1, last_quarter + 1, by = "month") - 1,
+        variable = x,
+        model = "BAGGED - ARIMA",
+        type = "forecasts" ) %>%
+    dplyr::select(date, 
+                  variable, 
+                  model,
+                  point = `Point Forecast`,
+                  lo95 = `Lo 100`,
+                  hi95 = `Hi 100`,
+                  type)
+  
+  df_bag <- rbind(df_obs, df_bag)
+  
+  fcast_bc_mean_list[[length(fcast_bc_mean_list) + 1]] <- df_bag
+  
+
+}
+
+all_bc_mean_forecasts <- bind_rows(fcast_bc_mean_list)
+
+ggplot(all_bc_mean_forecasts[date > as.Date("2025-01-01")], 
+       aes(x = date, y = point, colour = model, fill = model)) +
+  geom_ribbon(aes(ymin = lo95, ymax = hi95, fill = model),
+              alpha = 0.15, linetype = 0) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~variable#, scales = "free"
+             )+
+  scale_x_date(labels = scales::date_format("%Y-%m")) +
+  theme_classic() +
+  labs(x = NULL, y = "Bitcoin Price (USD)")+
+  theme(legend.position = "top")
+
+```
+
+```{r mean bitcoin forecasts}
+knitr::kable(dcast(melt(all_bc_mean_forecasts[type == "forecasts",
+                    .(
+                point = round(mean(point),2),
+                lo95 = round(mean(lo95),2),
+                hi95 = round(mean(hi95),2)
+                ), 
+         by = .(date, variable)],
+     id.vars = c("date", "variable"), variable.name = "confidence"),
+     formula = variable + confidence ~ date))
+
+
+all_bc_mean_forecasts[date >= as.Date("2025-01-01"),
+         .(point = round(mean(point),2),
+           lo95 = round(mean(lo95),2),
+           hi95 = round(mean(hi95),2)),
+         by = .(date, variable)] %>% 
+  ggplot(aes(x = date, y = point))+
+  geom_ribbon(aes(ymin = lo95,
+                  ymax = hi95), alpha = 0.3, colour = "cornflowerblue", fill = "cornflowerblue")+
+  geom_line(aes(y = point), color = "blue")+
+  facet_wrap(~variable, scales = "free")+
+  theme_classic()+
+  labs(title = "Forecast Mean of each method", 
+       y = "Variable Value", 
+       x = "Date")
+
+```
+
+# Academy Wards
+
+In this section I will try and predict how many awards the best picture Oscar winner for 2027. 
+
+To begin I highlight the strong correlation between the total number of nominations and the total wins. A not unsurprising finding given that you have to be in it to win it. But helpful in terms of prediction nonetheless.
+
+```{r oscars and golden globes data, message=FALSE}
+
+oscars <- setDT(fread("https://raw.githubusercontent.com/prasertcbs/basic-dataset/refs/heads/master/oscars1927_2015.csv")) #%>% 
+
+oscars[, nominations := .N, by = .(Name)]
+oscars[, wins := sum(Winner, na.rm = TRUE), by = .(Name)]
+oscars[, format_year := as.integer(stringr::str_sub(oscars$Year, start = -4))]
+
+oscars_group <- oscars[Award %in% c("Best Motion Picture","Best Picture"),
+                        .(total_nominations = sum(nominations),
+                          total_wins = sum(wins)),
+                        by = .(format_year, Name)]
+
+oscars_group[is.na(total_wins), total_wins := 0]
+
+oscars_group %>% 
+  ggplot(aes(x = total_nominations, y = total_wins))+
+  geom_point()+
+  geom_smooth(method = "lm") +
+  theme_classic()+
+  labs(title = "Oscar Wins Vs Nominations by film",
+       y = "Total Wins (All Categories)",
+       x = "Total Nominations (All Categories)")
+
+rm(oscars)
+
+```
+
+
+I then fit a Poisson model to estimate the counts of wins based on historical Oscars nominations *(yet to be announced)* and a set of golden globe wins and nominations that could be matched with a higher degree of confidence.
+
+As we can see from the marginal effects below, an oscar and global globe nomination are roughly equal. However, given the data is not even available for which films are even nominated for an Oscar, there is no way to easily utilise this model for the 2027 Oscars (yet).  
+
+```{r poisson mod attempt}
+
+# summary(lm(total_wins ~ total_nominations + as.factor(format_year), data = oscars_group))
+  
+golden_globes <- setDT(fread("https://raw.githubusercontent.com/prasertcbs/basic-dataset/refs/heads/master/golden_globe_awards.csv")) 
+
+golden_globes[, nominie_update := ifelse(film == "", nominee, film)]
+
+golden_globes[, nominations := .N, by = .(nominie_update)]
+golden_globes[, win_n := 0]
+golden_globes[win== TRUE, win_n := 1]
+
+gg_group <- golden_globes[,
+                          .(gg_total_nominations = sum(nominations, na.rm = TRUE),
+                            gg_total_wins = sum(win_n, na.rm = TRUE)),
+                          by = .(year_award, nominie_update)]
+
+rm(golden_globes)
+
+gg_group <- rename(gg_group, format_year = year_award, Name = nominie_update)
+
+joined_oscars_df <- setDT(fuzzyjoin::stringdist_left_join(
+  oscars_group, gg_group,
+  by = c("Name" = "Name"),
+  method = "jw",
+  max_dist = 0.15,
+  ignore_case = TRUE,
+  ))
+
+# filter out bad matches
+joined_oscars_df <- joined_oscars_df[Name.x == Name.y]
+
+# simple model
+# summary(lm(total_wins ~ total_nominations + gg_total_nominations + gg_total_wins+ as.factor(format_year.x), data = joined_oscars_df))
+
+
+# poisson reg
+poisson_mod <- glm(total_wins ~ total_nominations + gg_total_nominations + gg_total_wins,# + as.factor(format_year.x), 
+            data = joined_oscars_df,
+            family=poisson(link = "log"))
+
+# summary(poisson_mod)
+
+margins::margins(poisson_mod, 
+                 type = "response",
+                 variables = c("total_nominations", 
+                               "gg_total_nominations",
+                               "gg_total_wins"))
+
+```
+
+
+So, it's probably best to got with *[Variety's](https://variety.com/lists/2027-oscars-predictions/best-picture-11/)* predictions that say there will be seven wins for "The Odyssey". In an attempt to validate this, from the 15 nominations "**The Odyssey**" can expect, I fit a simple linear model. It suggests that between 6 and 10 Oscars wins. The most likely being between 7 and 8. 
+
+Given Variety has predicted 7, I will go with that. 
+
+```{r simple prediction}
+simple_lin_mod <- lm(total_wins ~ total_nominations + gg_total_nominations + gg_total_wins, data = joined_oscars_df)
+
+for (i in seq(0,9,1)){
+  print(paste0("If They Odyssey wins ", i, " Golden Globes, based on the 15 expected nominations, we can expect The Odyssey to win ",
+               round(predict(simple_lin_mod,
+                       newdata = data.table(total_nominations = 15,
+                             gg_total_nominations = 9,
+                             gg_total_wins = i)),2),
+               " Oscars"))
+}
+
+```
+
